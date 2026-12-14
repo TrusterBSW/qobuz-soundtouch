@@ -83,8 +83,8 @@ Désinstaller le mode autonome : `deploy/speaker/uninstall.sh <ip-enceinte> [ins
   et redémarre (~10 s). Si le retour échoue (page d'erreur avec `code_autorisation=…` dans
   l'adresse), on colle cette adresse dans la page. Le jeton va dans `<instance>.token`, qui
   passe avant celui du `.env` (supprimez-le pour revenir au `.env`). Pratique quand le jeton
-  expire ou pour la famille ; mais toute personne du réseau local qui ouvre la page peut mettre
-  son propre compte. Désactivée par défaut, un port par instance.
+  expire ou pour la famille (plusieurs comptes, voir plus bas) ; mais toute personne du réseau
+  local qui ouvre la page peut ajouter, changer ou retirer un compte. Désactivée par défaut.
 - **Pour le compte de quelqu'un d'autre depuis votre ordinateur**, donnez-lui son propre
   dossier de session, sinon votre session est remplacée (un `.env` déjà généré, lui, continue
   de marcher) :
@@ -114,28 +114,28 @@ Détails : [docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md).
   compte et voit l'enceinte. Comme la plupart des services, Qobuz n'autorise normalement
   qu'une lecture à la fois par compte.
 - **Un compte par personne** (offre Qobuz Famille) : un appareil Qobuz Connect appartient au
-  compte dont il utilise le jeton ; l'instance qui tourne avec votre jeton est invisible dans
-  l'app de votre sœur, et inversement. Il faut donc **une instance du démon par compte**, la
-  vôtre comprise (la première installée est la vôtre, chaque personne en plus en ajoute une). Chaque
-  instance a son jeton, son UUID, son nom (« Salon (Alice) ») et, sur la même enceinte, **des
-  noms de source différents** (`--source QOBUZ_ALICE --account QobuzAlice`). Deux instances
-  avec les mêmes noms se font tomber mutuellement.
-
-  ```bash
-  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login     # ou login --paste
-  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice env --host <ip> \
-          --name "Salon (Alice)" --source QOBUZ_ALICE --account QobuzAlice > alice.env
-  sudo ./install.sh qobuz-soundtouch alice.env alice         # VM : service qobuz-soundtouch@alice
-  deploy/speaker/install.sh <ip> alice.env alice             # ou sur l'enceinte
-  ```
-
-  L'enceinte ne joue qu'une source à la fois : le dernier qui lance la lecture prend la main.
-  Chaque instance coûte ~5 Mo de mémoire sur l'enceinte (~6 Mo sur une VM). L'enregistrement
-  de plusieurs instances côte à côte est testé ; la bascule entre plusieurs vrais comptes ne
-  l'est pas.
+  compte dont il utilise le jeton ; il est invisible dans l'app des autres comptes. **Un seul
+  démon sert plusieurs comptes** (6 au maximum, `QOBUZ_MAX_ACCOUNTS`) : chaque compte a son
+  appareil dans ses propres apps, mais tous partagent **une seule** source sur l'enceinte. **Le
+  dernier qui lance (ou reprend) la lecture prend l'enceinte, l'autre est mis en pause.** Le
+  plus simple : la page de connexion (`QOBUZ_LOGIN_PORT`) liste les comptes, avec **« Ajouter
+  un compte »**, « Changer de compte » et « Retirer » ; chacun se connecte sur qobuz.com avec
+  son compte. Jetons : compte 1 dans `<instance>.token`, les suivants dans
+  `<instance>.accounts/<n>.token`. Mémoire : ≈ +1,8 Mo par compte sur l'enceinte (contre
+  ≈ 2,8 Mo pour un démon séparé). Testé sur l'enceinte avec le même compte chargé deux fois
+  (bascule dans les deux sens) ; pas encore avec deux comptes différents.
 - **Plusieurs enceintes** : une instance par enceinte (IP, nom et UUID différents).
 - À savoir : une instance qui (re)démarre se déclare appareil actif du compte ; si quelqu'un
   écoutait sur un autre appareil de ce compte à ce moment, l'app bascule sur l'enceinte (en pause).
+
+## AfterTouch sur l'enceinte : port 80 et lien vers la page Qobuz
+
+- `AFTERTOUCH_LAN_PORT=80` dans `aftertouch.conf` : l'interface d'AfterTouch répond sur
+  `http://<ip-enceinte>/` (le serveur Bose du port 80, page « Access Point Setup » et export de
+  journaux pour le support, n'est alors plus joignable depuis le réseau ; retour : `none`).
+- `tools/aftertouch-qobuz-link.py` (facultatif, non officiel) ajoute un lien « Compte Qobuz » en
+  haut de la page d'accueil d'AfterTouch, vers la page de connexion. Détails et limites :
+  [docs/SPEAKER-RESOURCES.md](docs/SPEAKER-RESOURCES.md).
 
 ## Mémoire et éléments à éteindre sur l'enceinte
 

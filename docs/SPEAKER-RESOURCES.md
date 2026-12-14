@@ -21,6 +21,7 @@ libraries matter.
 |---|---|---|
 | On the speaker (ARMv7, `tools/build.sh speaker`) | 3.9 MB | **5.1 MB private**, 2 threads, ~0 % CPU when idle |
 | On a VM (x86_64 static, `tools/build.sh vm`) | 4.8 MB | ~6 MB RSS |
+| Each extra Qobuz account in the same daemon (family) | — | **~1.8 MB private** (measured: 2.8 MB → 4.5 MB for two accounts) |
 
 The speaker itself decodes the audio; the daemon only exchanges small control messages.
 
@@ -88,6 +89,24 @@ at v0.143.0 (UBIFS compresses it on `/mnt/nv`) plus a few MB of data, and it use
 the ST20, exposes its admin UI on port 17008 (the Wi-Fi chip does not pass `:8000`). With qobuz-soundtouch (~4 MB flash, ~5 MB RAM) everything fits in `/mnt/nv`
 and in memory, more comfortably once the safe set above is disabled. The local Piper TTS
 some AfterTouch setups use cannot run on the speaker.
+
+Measured on one SoundTouch 20 with everything on the speaker (AfterTouch v0.143.0 on-device +
+qobuz-soundtouch, TPDA/IoT/SoftwareUpdate off): MemAvailable ~52-59 MB; RSS AfterTouch ~12 MB
+(`GOMEMLIMIT=24MiB`), qobuz-soundtouch ~5 MB; `/mnt/nv` ~17 MB free.
+
+**AfterTouch on port 80**: `AFTERTOUCH_LAN_PORT=80` in its `aftertouch.conf` makes its init script
+redirect LAN port 80 to its `:8000` (`http://<speaker-ip>/`). Bose's own port-80 server (the
+"Access Point Setup" page and the support log export) is then no longer reachable from the LAN.
+Undo: `AFTERTOUCH_LAN_PORT=none`, then `/etc/init.d/aftertouch restart`.
+
+**A "Compte Qobuz" link on AfterTouch's home page** (optional, unofficial):
+`tools/aftertouch-qobuz-link.py IN OUT [PORT]` copies the AfterTouch binary with a link to
+`http://<same host>:PORT/` (the login page, default 8001) added to the top bar of its landing
+page. The page is stored uncompressed in the binary; the script overwrites a JavaScript comment
+with a script of the same length, so nothing else moves. It refuses (exit 2) when the page does
+not look as expected. Stop AfterTouch, copy the result over `/mnt/nv/aftertouch/aftertouch-service`
+(the flash has no room for both: keep the original elsewhere), start it. An AfterTouch update
+removes the link; run the script again on the new binary. Tested with v0.143.0.
 
 ## Logs and flash wear
 

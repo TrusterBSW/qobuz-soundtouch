@@ -52,7 +52,7 @@ restarts and shows the error, so you can simply sign in again.
 
 Security: no password goes through the page and it never shows the token, but anyone who can
 open it can switch the renderer to their own account. It is off unless `QOBUZ_LOGIN_PORT` is
-set; the speaker's firewall only accepts its own /24. One port per instance (family use).
+set; the speaker's firewall only accepts its own /24. One page per daemon, for all its accounts.
 
 ### Several accounts on one machine
 
@@ -113,31 +113,37 @@ two people listen at once on different devices, one of them gets interrupted.
 
 ### One account per person (Qobuz Family plan)
 
-A Qobuz Connect device belongs to the account whose token it uses: an instance running with
-your token is invisible in your sister's app, and the other way round. So run **one daemon
-instance per account**, yours included (the instance you installed first is yours; each
-further person adds one). Each instance appears under the device name you
-give it, in that person's app only. On the same speaker, each instance needs:
+A Qobuz Connect device belongs to the account whose token it uses: a renderer running with
+your token is invisible in your sister's app, and the other way round. **One daemon serves
+several accounts** (up to `QOBUZ_MAX_ACCOUNTS`, default 6, in SoundTouch mode): each account
+gets its own Qobuz Connect device (same name, its own UUID), in that person's apps only, but
+they all share **one** source on the speaker. **Whoever starts (or resumes) playback last
+takes the speaker; the previous account is paused** in its apps. An account that does not
+have the speaker never touches it (volume, display).
 
-| setting | why |
+The easiest way to add people is the login page (`QOBUZ_LOGIN_PORT`): it lists the accounts,
+with **Add an account**, **Change account** and **Remove**. Each person signs in on qobuz.com
+with their own account; the daemon restarts (~10 s) with the new set of accounts. Signing in
+again with an account already listed just refreshes its token.
+
+| account | token file |
 |---|---|
-| its own token (`login` with that person's account, then `env`) | which account it serves |
-| `QCONNECT_DEVICE_UUID` | unique per instance |
-| `QCONNECT_DEVICE_NAME` | e.g. "Living room (Alice)" |
-| `SOUNDTOUCH_SOURCE_NAME` / `SOUNDTOUCH_ACCOUNT_NAME` | **must differ** (e.g. `QOBUZ_ALICE` / `QobuzAlice`): two instances sharing these names knock each other off the speaker |
+| 1 | `QOBUZ_TOKEN_FILE` (or `QOBUZ_USER_AUTH_TOKEN` from the `.env`) |
+| 2…6 | `QOBUZ_ACCOUNTS_DIR/<n>.token`, default: the token file path with the extension `accounts` (`/mnt/nv/qobuz/qobuz.accounts/2.token` on the speaker, `/var/lib/qobuz-soundtouch/<instance>/token.accounts/2.token` with the systemd unit) |
 
-```bash
-python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login     # or login --paste
-python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice env --host <speaker-ip> \
-        --name "Living room (Alice)" --source QOBUZ_ALICE --account QobuzAlice > alice.env
-# VM:      sudo deploy/vm/install.sh qobuz-soundtouch-x86_64 alice.env alice
-# speaker: deploy/speaker/install.sh <speaker-ip> alice.env alice
-```
+Without the login page, create those files yourself (one token per file, mode 600) with
+`qobuz_auth.py --conf <their dir> login` (or `login --paste`) and `whoami`, then restart the
+daemon. Device UUIDs of accounts 2… are derived from `QCONNECT_DEVICE_UUID`, so they stay
+stable.
 
-The speaker only plays one source at a time: whoever presses play last takes the speaker over,
-as with Spotify Connect. Each instance costs ~5 MB of RAM on the speaker, ~6 MB on a VM.
-Running several instances was tested for registration side by side; switching between
-several real accounts has not been tested.
+Memory: about +1.8 MB per extra account on the speaker (measured: 2.8 MB private memory for
+one account, 4.5 MB for two), against ~2.8 MB for a separate daemon. Tested on a speaker with
+the same account loaded twice (two devices): hand-over in both directions, the previous one
+paused; not yet with two different accounts.
+
+Running separate daemons (one per account) still works, but each one then needs its own
+`SOUNDTOUCH_SOURCE_NAME` / `SOUNDTOUCH_ACCOUNT_NAME`, UUID and login port: two daemons sharing
+the source names knock each other off the speaker.
 
 ### Several speakers
 

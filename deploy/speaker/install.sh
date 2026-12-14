@@ -4,8 +4,9 @@
 #
 # usage: deploy/speaker/install.sh SPEAKER_IP ENV_FILE [INSTANCE]
 #   ENV_FILE  settings + Qobuz token (see qobuz-soundtouch.env.example); copied with mode 600
-#   INSTANCE  name of this instance (default: qobuz). Use one instance per Qobuz account
-#             (family use); each one needs its own SOUNDTOUCH_SOURCE_NAME / ACCOUNT_NAME / UUID.
+#   INSTANCE  name of this instance (default: qobuz). One instance serves several Qobuz
+#             accounts (family use: add them on the login page); separate instances on one
+#             speaker each need their own SOUNDTOUCH_SOURCE_NAME / ACCOUNT_NAME / UUID.
 # env: BINARY (default: daemon/target/armv7-unknown-linux-musleabihf/speaker/qobuz-soundtouch)
 #      ICON   (default: assets/qobuz-oled-generic.png, or your own 46x32 PNG)
 #

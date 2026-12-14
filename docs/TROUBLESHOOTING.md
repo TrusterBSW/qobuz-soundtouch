@@ -65,6 +65,18 @@ python3 tools/qobuz_auth.py whoami                        # token still valid?
 **After a restart the app jumped to the speaker**
 - A (re)starting instance declares itself the account's active renderer (upstream behaviour).
 
+**Play (▶) does nothing on the speaker, the log shows `SET_STATE … Current: None`**
+- Qobuz asked to play a queue without a current track (e.g. a queue left by another client).
+  Start a track from an album or playlist in the app instead of the mini-player's play button.
+
+**`Renderer removed by server. Attempting to re-join...` in the log**
+- Printed whenever any device of the account leaves the session (a phone app closing, a CLI
+  controller disconnecting). Harmless (upstream message).
+
+**Several accounts: the speaker switched to someone else's music**
+- Expected: with several Qobuz accounts on one daemon, whoever starts playback last gets the
+  speaker; the previous account is paused in its apps. Start again to take it back.
+
 ## Getting root SSH on the speaker
 
 Standalone mode, `disable-daemons.sh` and the backup script need root SSH on the speaker. The

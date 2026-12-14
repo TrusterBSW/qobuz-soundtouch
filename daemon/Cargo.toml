@@ -1,6 +1,6 @@
 [package]
 name = "qobuz-soundtouch"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 authors = ["Andreas Hauser <andreas.github@icloud.com>"]
 description = "Qobuz Connect renderer for Bose SoundTouch speakers (fork of qconnect by Andreas Hauser)"

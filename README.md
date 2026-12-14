@@ -73,8 +73,8 @@ Use `--host 127.0.0.1` for standalone mode. Optional: `--login-port 8001` adds a
 `http://<speaker-ip>:8001/` with a **Sign in to Qobuz** button, to (re)connect the account from
 any browser on the LAN (token expired, family member…). Setting up somebody else's account: use a separate
 session directory (`--conf DIR`), and `login --paste` if they are not at your computer. See
-[docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md) (token renewal, **family use**: one instance per
-account, several speakers).
+[docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md) (token renewal, **family use**: one daemon serves
+several Qobuz accounts, whoever plays last gets the speaker; several speakers).
 
 ### 3a. Run it on a Linux host (VM, NAS, Pi)
 
@@ -118,7 +118,7 @@ deploy/speaker/disable-daemons.sh <speaker-ip> --apply  TPDA IoT BTLESetup Softw
 | `deploy/vm/` | systemd template unit + installer |
 | `deploy/speaker/` | standalone installer/uninstaller, launcher, `disable-daemons.sh` |
 | `deploy/qobuz-soundtouch.env.example` | every setting, commented |
-| `tools/` | `qobuz_auth.py` (account/token), `build.sh`, `make-oled-icon.py`, `soundtouch-backup.sh` |
+| `tools/` | `qobuz_auth.py` (account/token), `build.sh`, `make-oled-icon.py`, `soundtouch-backup.sh`, `aftertouch-qobuz-link.py` (optional link on AfterTouch's page) |
 | `docs/` | architecture, STS protocol, speaker resources, account & family, troubleshooting |
 | `assets/` | display icon (46×32) |
 
