@@ -82,8 +82,10 @@ loop, turn it back on.
 | Pong bank (`mtd9`, + kernel `mtd7`) | 96 MB + 5 MB | the second firmware copy. U-Boot's `bootcmd` only boots Ping; Pong was only used by the (dead) updater |
 
 Running **AfterTouch on the speaker too** (its "on-device" mode, verified on SoundTouch 20 FW
-27.0.6 by that project): its binary is ~15-18 MB plus a few MB of data, and it used ~18 MB of
-RAM on x86. With qobuz-soundtouch (~4 MB flash, ~5 MB RAM) everything fits in `/mnt/nv`
+27.0.6 by that project, see its *On-Device Install Walkthrough*): the armv7 binary is 17.3 MB
+at v0.143.0 (UBIFS compresses it on `/mnt/nv`) plus a few MB of data, and it used ~19 MB RSS
+(28 MB peak) on x86. Its installer writes a small init script to the root file system and, on
+the ST20, exposes its admin UI on port 17008 (the Wi-Fi chip does not pass `:8000`). With qobuz-soundtouch (~4 MB flash, ~5 MB RAM) everything fits in `/mnt/nv`
 and in memory, more comfortably once the safe set above is disabled. The local Piper TTS
 some AfterTouch setups use cannot run on the speaker.
 
