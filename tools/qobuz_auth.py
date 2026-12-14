@@ -221,6 +221,7 @@ QCONNECT_DEVICE_UUID={args.uuid or uuid.uuid4()}
 SOUNDTOUCH_SOURCE_NAME={args.source}
 SOUNDTOUCH_ACCOUNT_NAME={args.account}
 SOUNDTOUCH_MAX_VOLUME={args.max_volume}
+{f"QOBUZ_LOGIN_PORT={args.login_port}" if args.login_port else "#QOBUZ_LOGIN_PORT=8001"}
 RUST_LOG=warn,qobuz_soundtouch::sts=info,qobuz_soundtouch::sts_playback=info""")
 
 
@@ -266,6 +267,8 @@ def main():
     p.add_argument("--source", default="QOBUZ", help="STS source name (unique per instance)")
     p.add_argument("--account", default="QobuzConnect", help="STS account name (unique per instance)")
     p.add_argument("--max-volume", type=int, default=100)
+    p.add_argument("--login-port", type=int,
+                   help="enable the web page to (re)connect the account on this port (e.g. 8001)")
     p.set_defaults(func=cmd_env)
     p = sub.add_parser("search")
     p.add_argument("query", nargs="+")

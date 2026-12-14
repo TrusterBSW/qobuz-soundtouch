@@ -42,6 +42,10 @@ st 'mkdir -p /mnt/nv/qobuz'
 st 'cat > /mnt/nv/qobuz/qobuz-soundtouch.new && chmod 755 /mnt/nv/qobuz/qobuz-soundtouch.new' < "$BINARY"
 st 'cat > /mnt/nv/qobuz/run.sh && chmod 755 /mnt/nv/qobuz/run.sh' < "$ROOT/deploy/speaker/run.sh"
 st "umask 077; cat > /mnt/nv/qobuz/$INSTANCE.env" < "$ENVF"
+if st "test -s /mnt/nv/qobuz/$INSTANCE.token"; then
+  echo "note: /mnt/nv/qobuz/$INSTANCE.token (account chosen on the login page) is kept and wins over"
+  echo "      the token of $ENVF; delete it to use the .env token: ssh root@$HOST rm /mnt/nv/qobuz/$INSTANCE.token"
+fi
 # Keep an existing icon unless ICON was given explicitly.
 if [ -n "${ICON_SET:-}" ] || ! st 'test -s /mnt/nv/qobuz/qobuz-oled.png'; then
   st 'cat > /mnt/nv/qobuz/qobuz-oled.png' < "$ICON"

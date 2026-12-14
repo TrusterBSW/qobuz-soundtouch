@@ -77,6 +77,14 @@ Désinstaller le mode autonome : `deploy/speaker/uninstall.sh <ip-enceinte> [ins
   Le mot de passe ne passe que par qobuz.com.
 - Le jeton est enregistré dans `~/.config/qobuz-soundtouch/session.json` (600) et copié dans
   le `.env` : traitez-le comme un mot de passe.
+- **Depuis un navigateur (le plus simple)** : avec `QOBUZ_LOGIN_PORT=8001` dans le `.env`, la page
+  `http://<ip-enceinte>:8001/` montre le compte utilisé et un bouton **« Se connecter à Qobuz »** :
+  connexion sur qobuz.com, retour automatique sur la page, le démon enregistre le nouveau jeton
+  et redémarre (~10 s). Si le retour échoue (page d'erreur avec `code_autorisation=…` dans
+  l'adresse), on colle cette adresse dans la page. Le jeton va dans `<instance>.token`, qui
+  passe avant celui du `.env` (supprimez-le pour revenir au `.env`). Pratique quand le jeton
+  expire ou pour la famille ; mais toute personne du réseau local qui ouvre la page peut mettre
+  son propre compte. Désactivée par défaut, un port par instance.
 - **Pour le compte de quelqu'un d'autre depuis votre ordinateur**, donnez-lui son propre
   dossier de session, sinon votre session est remplacée (un `.env` déjà généré, lui, continue
   de marcher) :

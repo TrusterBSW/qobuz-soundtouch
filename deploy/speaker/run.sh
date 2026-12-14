@@ -8,6 +8,8 @@ ENV=${1:-$D/qobuz-soundtouch.env}
 set -a
 . "$ENV"
 set +a
+# Token saved by the optional login page (QOBUZ_LOGIN_PORT); it wins over the .env token.
+export QOBUZ_TOKEN_FILE="${QOBUZ_TOKEN_FILE:-${ENV%.env}.token}"
 TAG=${LOG_TAG:-qobuz-soundtouch}
 # Nothing is written to flash at runtime: HOME/config/cache live in RAM (tmpfs).
 export HOME=/tmp/$TAG

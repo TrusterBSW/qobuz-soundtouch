@@ -25,6 +25,10 @@ if [ -n "$ENVF" ]; then
   install -m 600 -o root -g root "$ENVF" "/etc/qobuz-soundtouch/$INSTANCE.env"
 fi
 [ -f "/etc/qobuz-soundtouch/$INSTANCE.env" ] || { echo "missing /etc/qobuz-soundtouch/$INSTANCE.env"; exit 1; }
+if [ -s "/var/lib/qobuz-soundtouch/$INSTANCE/token" ]; then
+  echo "note: /var/lib/qobuz-soundtouch/$INSTANCE/token (account chosen on the login page) wins over the"
+  echo "      .env token; delete it to use the .env token."
+fi
 install -m 644 "$HERE/qobuz-soundtouch@.service" /etc/systemd/system/qobuz-soundtouch@.service
 systemctl daemon-reload
 systemctl enable "qobuz-soundtouch@$INSTANCE.service" >/dev/null

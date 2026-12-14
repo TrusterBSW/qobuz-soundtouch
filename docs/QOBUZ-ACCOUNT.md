@@ -30,6 +30,30 @@ which is exchanged for the token. Your password only goes to qobuz.com. The sess
 in `~/.config/qobuz-soundtouch/session.json` (mode 600). Copy the generated `.env` to the
 VM / speaker; you do not need Python there.
 
+### From a browser: the login page (no computer setup needed)
+
+Set `QOBUZ_LOGIN_PORT=8001` in the instance's `.env` (or `qobuz_auth.py env --login-port 8001`)
+and restart it. Then anyone on the LAN can open `http://<speaker-or-host-ip>:8001/` from a phone
+or computer:
+
+- the page shows the device name and the Qobuz account it currently uses (name and offer);
+- **Sign in to Qobuz** opens qobuz.com's own sign-in page; after signing in, Qobuz sends the
+  browser back to the page with a one-time code, the daemon exchanges it for a token, saves it
+  and restarts itself (about ten seconds) with that account;
+- if the browser cannot come back (an error page whose address contains
+  `code_autorisation=...`), copy that address into the page's "The return page does not open?"
+  field.
+
+The token is saved in `QOBUZ_TOKEN_FILE` (`/mnt/nv/qobuz/<instance>.token` on the speaker,
+`/var/lib/qobuz-soundtouch/<instance>/token` with the systemd unit) and **wins over
+`QOBUZ_USER_AUTH_TOKEN`**; delete that file to go back to the `.env` token. When the token
+expires, the daemon cannot start: the page then stays up for 2 minutes at a time between
+restarts and shows the error, so you can simply sign in again.
+
+Security: no password goes through the page and it never shows the token, but anyone who can
+open it can switch the renderer to their own account. It is off unless `QOBUZ_LOGIN_PORT` is
+set; the speaker's firewall only accepts its own /24. One port per instance (family use).
+
 ### Several accounts on one machine
 
 There is one saved session per directory, and a new `login` replaces it. When you set things up

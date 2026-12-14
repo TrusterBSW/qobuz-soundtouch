@@ -15,6 +15,8 @@ User=qobuz-soundtouch
 Group=qobuz-soundtouch
 EnvironmentFile=/etc/qobuz-soundtouch/%i.env
 Environment=HOME=/var/lib/qobuz-soundtouch/%i
+# Token saved by the optional login page (QOBUZ_LOGIN_PORT); it wins over the .env token.
+Environment=QOBUZ_TOKEN_FILE=/var/lib/qobuz-soundtouch/%i/token
 StateDirectory=qobuz-soundtouch/%i
 ExecStart=/opt/qobuz-soundtouch/qobuz-soundtouch serve
 Restart=always

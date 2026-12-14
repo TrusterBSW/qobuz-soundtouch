@@ -9,6 +9,7 @@ mod qobuz;
 mod sts;
 mod sts_playback;
 mod transport;
+mod web_login;
 
 use crate::app_types::QueueCommandType;
 use std::sync::OnceLock;
@@ -149,6 +150,15 @@ struct Cli
     /// Persistent device UUID. Defaults to one stored under the user config dir.
     #[arg(long, env = "QCONNECT_DEVICE_UUID")]
     device_uuid: Option<String>,
+
+    /// Serve a web page on this port to (re)connect the Qobuz account from a browser (serve only).
+    #[arg(long, env = "QOBUZ_LOGIN_PORT")]
+    login_port: Option<u16>,
+
+    /// File holding the token obtained through the login page; takes precedence over
+    /// QOBUZ_USER_AUTH_TOKEN when present.
+    #[arg(long, env = "QOBUZ_TOKEN_FILE")]
+    token_file: Option<std::path::PathBuf>,
 
     /// Subscribe channel hex values, comma-separated when read from env.
     #[arg(
@@ -456,6 +466,40 @@ async fn main() -> Result<()>
     };
     let wait_after_connect = wait_secs_for(&command);
 
+    let is_serve = matches!(command, Command::Serve { .. });
+    let token_file = cli.token_file.clone().unwrap_or_else(|| {
+        dirs::config_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("qobuz-soundtouch")
+            .join("web-login-token")
+    });
+    let web_token = web_login::read_token_file(&token_file);
+    if web_token.is_some()
+    {
+        log::warn!("using the Qobuz token saved by the login page ({})", token_file.display());
+    }
+    let login_page = match (is_serve, cli.login_port)
+    {
+        (true, Some(port)) => Some(web_login::LoginConfig {
+            port,
+            token_file: token_file.clone(),
+            device_name: cli
+                .device_name
+                .clone()
+                .unwrap_or_else(|| "Qobuz Connect".to_string()),
+            app_id: first_non_empty([
+                cli.app_id.clone(),
+                std::env::var("QBZ_QOBUZ_APP_ID").ok(),
+                std::env::var("QOBUZ_APP_ID").ok(),
+            ]),
+        }),
+        _ => None,
+    };
+    if let Some(cfg) = &login_page
+    {
+        web_login::spawn(cfg.clone());
+    }
+
     let options = ClientOptions {
         endpoint: first_non_empty([
             cli.endpoint,
@@ -475,6 +519,7 @@ async fn main() -> Result<()>
             qconnect::load_saved_app_id().ok().flatten(),
         ]),
         user_auth_token: first_non_empty([
+            web_token,
             cli.user_auth_token,
             std::env::var("QBZ_QOBUZ_USER_AUTH_TOKEN").ok(),
             std::env::var("QOBUZ_USER_AUTH_TOKEN").ok(),
@@ -498,11 +543,21 @@ async fn main() -> Result<()>
         max_volume: cli.max_volume.min(100),
     };
 
-    let client = Arc::new(
-        QconnectClient::connect(options, enable_renderer, enable_audio)
-            .await
-            .context("connect to Qobuz Connect")?,
-    );
+    let client = match QconnectClient::connect(options, enable_renderer, enable_audio).await
+    {
+        Ok(client) => Arc::new(client),
+        Err(err) if login_page.is_some() =>
+        {
+            // Keep the login page up for a while (e.g. expired token) before the supervisor
+            // restarts us.
+            let msg = format!("{err:#}");
+            log::error!("connect to Qobuz Connect: {msg}; login page stays up for 2 min");
+            web_login::set_startup_error(&msg);
+            sleep(Duration::from_secs(120)).await;
+            return Err(err).context("connect to Qobuz Connect");
+        }
+        Err(err) => return Err(err).context("connect to Qobuz Connect"),
+    };
 
     // Wire up EIO signal sender to logger if audio is enabled
     if enable_audio

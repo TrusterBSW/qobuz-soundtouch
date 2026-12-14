@@ -147,10 +147,11 @@ impl StsPlayback
             .ok_or_else(|| anyhow!("SoundTouch mode requires QOBUZ_USER_AUTH_TOKEN"))?;
         let client = QobuzClient::new().context("create Qobuz API client")?;
         client.init().await.context("extract Qobuz web credentials")?;
-        client
+        let session = client
             .login_with_token(token)
             .await
             .context("restore Qobuz session")?;
+        crate::web_login::set_account(&session);
 
         // Announce the speaker's real volume when joining, never the default 100.
         match read_speaker_volume(host).await
