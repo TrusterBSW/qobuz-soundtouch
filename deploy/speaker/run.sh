@@ -16,5 +16,14 @@ FIFO=/tmp/$TAG.log
 rm -f "$FIFO"
 mkfifo "$FIFO"
 logger -t "$TAG" < "$FIFO" &
+# At boot shepherdd starts us before Wi-Fi/DNS are up: the daemon would exit and be relaunched
+# a few times. Wait (up to 3 min) for DNS, then let the link settle a little.
+n=0
+until nslookup www.qobuz.com >/dev/null 2>&1; do
+  [ $n -eq 0 ] && echo "waiting for the network" | logger -t "$TAG"
+  n=$((n + 1)); [ $n -ge 60 ] && break
+  sleep 3
+done
+[ $n -gt 0 ] && sleep 10
 # exec: shepherdd supervises the daemon itself (same PID).
 exec "$D/qobuz-soundtouch" serve > "$FIFO" 2>&1
