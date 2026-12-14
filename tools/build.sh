@@ -14,6 +14,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../daemon"
 what=${1:-all}
+# Keep the builder's paths (home directory, user name) out of the binaries' panic messages.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup --remap-path-prefix=$PWD=/build"
 build_static() {
   local target=$1
   cargo zigbuild --profile speaker --target "$target"
