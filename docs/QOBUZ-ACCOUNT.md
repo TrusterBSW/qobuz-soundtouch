@@ -30,6 +30,38 @@ which is exchanged for the token. Your password only goes to qobuz.com. The sess
 in `~/.config/qobuz-soundtouch/session.json` (mode 600). Copy the generated `.env` to the
 VM / speaker; you do not need Python there.
 
+### Several accounts on one machine
+
+There is one saved session per directory, and a new `login` replaces it. When you set things up
+for somebody else from your own computer, give their account its own directory, so your
+session stays untouched:
+
+```bash
+python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login
+python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice whoami   # check it is HER account
+python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice env ... > alice.env
+```
+
+(`QOBUZ_SOUNDTOUCH_CONF=<dir>` in the environment does the same.) A `.env` already generated
+keeps working whatever happens to the session afterwards.
+
+### Signing in for someone who is not at your computer: `login --paste`
+
+The normal `login` waits for the browser **of the machine it runs on** to come back to
+`127.0.0.1:53682`. If the account owner is elsewhere (another house, their phone):
+
+1. Run `python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login --paste` and
+   send them the `https://www.qobuz.com/signin/oauth?...` URL it prints.
+2. They open it on any device and sign in to Qobuz with **their** account. Their browser then
+   tries to open `http://127.0.0.1:53682/callback?code_autorisation=...` and shows a
+   connection error: this is expected.
+3. They copy that whole address from the address bar and send it back; you paste it at the
+   `address or code>` prompt. The tool exchanges it for their token.
+
+Do this soon after they sign in: the code is short-lived and single-use. It still turns into a
+token for their account, so only do it between people who trust each other (or let them run
+`login` on their own computer and send you the `.env`, which is just as sensitive).
+
 ## Renewing or revoking
 
 - Tokens are long-lived. If the speaker disappears from the Qobuz apps and the logs show
@@ -57,7 +89,10 @@ two people listen at once on different devices, one of them gets interrupted.
 
 ### One account per person (Qobuz Family plan)
 
-Run **one daemon instance per account**. Each instance appears under the device name you
+A Qobuz Connect device belongs to the account whose token it uses: an instance running with
+your token is invisible in your sister's app, and the other way round. So run **one daemon
+instance per account**, yours included (the instance you installed first is yours; each
+further person adds one). Each instance appears under the device name you
 give it, in that person's app only. On the same speaker, each instance needs:
 
 | setting | why |
@@ -68,8 +103,9 @@ give it, in that person's app only. On the same speaker, each instance needs:
 | `SOUNDTOUCH_SOURCE_NAME` / `SOUNDTOUCH_ACCOUNT_NAME` | **must differ** (e.g. `QOBUZ_ALICE` / `QobuzAlice`): two instances sharing these names knock each other off the speaker |
 
 ```bash
-python3 tools/qobuz_auth.py env --host <speaker-ip> --name "Living room (Alice)" \
-        --source QOBUZ_ALICE --account QobuzAlice > alice.env
+python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login     # or login --paste
+python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice env --host <speaker-ip> \
+        --name "Living room (Alice)" --source QOBUZ_ALICE --account QobuzAlice > alice.env
 # VM:      sudo deploy/vm/install.sh qobuz-soundtouch-x86_64 alice.env alice
 # speaker: deploy/speaker/install.sh <speaker-ip> alice.env alice
 ```

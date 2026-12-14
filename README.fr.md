@@ -77,6 +77,21 @@ Désinstaller le mode autonome : `deploy/speaker/uninstall.sh <ip-enceinte> [ins
   Le mot de passe ne passe que par qobuz.com.
 - Le jeton est enregistré dans `~/.config/qobuz-soundtouch/session.json` (600) et copié dans
   le `.env` : traitez-le comme un mot de passe.
+- **Pour le compte de quelqu'un d'autre depuis votre ordinateur**, donnez-lui son propre
+  dossier de session, sinon votre session est remplacée (un `.env` déjà généré, lui, continue
+  de marcher) :
+
+  ```bash
+  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login
+  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice whoami   # vérifier que c'est SON compte
+  ```
+- **Si la personne n'est pas devant votre ordinateur** : `login --paste`. Envoyez-lui l'adresse
+  `https://www.qobuz.com/signin/oauth?...` affichée ; elle se connecte avec **son** compte sur
+  n'importe quel appareil, son navigateur affiche ensuite une erreur de connexion sur
+  `http://127.0.0.1:53682/callback?code_autorisation=...` (c'est normal) ; elle vous renvoie
+  cette adresse et vous la collez à l'invite `address or code>`. Faites-le vite (code à usage
+  unique et de courte durée), et seulement entre personnes de confiance : ce code devient un
+  jeton sur son compte.
 - Jeton expiré (l'enceinte disparaît de l'app, `qobuz_auth.py whoami` échoue) : refaire
   `login`, régénérer le `.env` **en gardant le même UUID** (`--uuid <ancien>`), redémarrer.
 - L'appareil n'apparaît que dans les apps connectées **au même compte** que le jeton. La
@@ -90,13 +105,18 @@ Détails : [docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md).
 - **Un compte partagé** (le plus simple) : tout le monde se connecte à l'app Qobuz avec le même
   compte et voit l'enceinte. Comme la plupart des services, Qobuz n'autorise normalement
   qu'une lecture à la fois par compte.
-- **Un compte par personne** (offre Qobuz Famille) : une **instance du démon par compte**. Chaque
+- **Un compte par personne** (offre Qobuz Famille) : un appareil Qobuz Connect appartient au
+  compte dont il utilise le jeton ; l'instance qui tourne avec votre jeton est invisible dans
+  l'app de votre sœur, et inversement. Il faut donc **une instance du démon par compte**, la
+  vôtre comprise (la première installée est la vôtre, chaque personne en plus en ajoute une). Chaque
   instance a son jeton, son UUID, son nom (« Salon (Alice) ») et, sur la même enceinte, **des
   noms de source différents** (`--source QOBUZ_ALICE --account QobuzAlice`). Deux instances
   avec les mêmes noms se font tomber mutuellement.
 
   ```bash
-  python3 tools/qobuz_auth.py env --host <ip> --name "Salon (Alice)" --source QOBUZ_ALICE --account QobuzAlice > alice.env
+  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice login     # ou login --paste
+  python3 tools/qobuz_auth.py --conf ~/.config/qobuz-soundtouch-alice env --host <ip> \
+          --name "Salon (Alice)" --source QOBUZ_ALICE --account QobuzAlice > alice.env
   sudo ./install.sh qobuz-soundtouch alice.env alice         # VM : service qobuz-soundtouch@alice
   deploy/speaker/install.sh <ip> alice.env alice             # ou sur l'enceinte
   ```

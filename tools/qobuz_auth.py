@@ -3,6 +3,8 @@
 
   qobuz_auth.py login              log in through the Qobuz web sign-in page (browser on THIS
                                    machine), save the session to ~/.config/qobuz-soundtouch/session.json
+  qobuz_auth.py login --paste      same, for someone signing in on ANOTHER machine: send them the
+                                   URL, they send back the address their browser ended on
   qobuz_auth.py whoami             show the account / offer behind the saved session
   qobuz_auth.py env [OPTIONS]      print a ready-to-use .env file for the daemon (contains the token!)
   qobuz_auth.py search QUERY       list tracks (id, title, artist, max quality)
@@ -14,6 +16,14 @@ How login works: Qobuz no longer accepts password logins from third-party client
 you sign in on qobuz.com, Qobuz redirects your browser to the small local server started by
 this tool with a one-time code, and the code is exchanged for a user token
 (`oauth/callback`). Your password never goes through this tool.
+
+With --paste no local server is started: the person signs in wherever they are, their browser
+then fails to load http://127.0.0.1:53682/callback?code_autorisation=... (expected), and that
+address (or just the code) is pasted here. The code is single-use but yields a token for their
+account: only exchange it between people who trust each other.
+
+Several accounts on one machine: give each its own session directory with --conf DIR (or the
+QOBUZ_SOUNDTOUCH_CONF environment variable), otherwise a new login replaces the saved session.
 
 The web player's app id and signing secrets are read from play.qobuz.com at run time;
 nothing secret is stored in this repository. The token is never printed except by `env`.
@@ -103,15 +113,31 @@ def load():
         sys.exit(f"no session in {SESSION}: run `{sys.argv[0]} login` first")
 
 
-def cmd_login(args):
-    js, app_id, secrets = web_player()
-    private_key = re.search(r'authenticate\(\{privateKey:"(\w+)"', js).group(1)
-    redirect = f"http://127.0.0.1:{PORT}/callback"
-    url = "https://www.qobuz.com/signin/oauth?" + urllib.parse.urlencode(
-        {"ext_app_id": app_id, "redirect_url": redirect})
-    print(f"Open this URL in a browser on this machine and sign in to Qobuz:\n\n  {url}\n", flush=True)
-    if not args.no_browser:
-        webbrowser.open(url)
+def code_from(text):
+    """Authorization code from a pasted callback address, or the bare code itself."""
+    text = text.strip().strip("'\"<>")
+    if "?" in text or "=" in text:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(text).query or text.split("?", 1)[-1])
+        return (q.get("code_autorisation") or q.get("code") or [None])[0]
+    return text or None
+
+
+def wait_for_paste():
+    print("After signing in, the browser tries to open http://127.0.0.1:53682/callback?code_autorisation=...\n"
+          "and shows a connection error: that is expected. Paste that whole address (or just the code).",
+          flush=True)
+    while True:
+        try:
+            line = input("address or code> ")
+        except EOFError:
+            sys.exit("no authorization code given")
+        code = code_from(line)
+        if code:
+            return code
+        print("no code_autorisation found in that, try again")
+
+
+def wait_for_callback():
     got = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -135,8 +161,26 @@ def cmd_login(args):
         srv.handle_request()
     if "code" not in got:
         sys.exit("timeout: no authorization code received")
+    return got["code"]
+
+
+def cmd_login(args):
+    js, app_id, secrets = web_player()
+    private_key = re.search(r'authenticate\(\{privateKey:"(\w+)"', js).group(1)
+    redirect = f"http://127.0.0.1:{PORT}/callback"
+    url = "https://www.qobuz.com/signin/oauth?" + urllib.parse.urlencode(
+        {"ext_app_id": app_id, "redirect_url": redirect})
+    if args.paste:
+        print(f"Send this URL to the person; they open it and sign in to Qobuz with THEIR account:\n\n  {url}\n",
+              flush=True)
+        auth_code = wait_for_paste()
+    else:
+        print(f"Open this URL in a browser on this machine and sign in to Qobuz:\n\n  {url}\n", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        auth_code = wait_for_callback()
     sess = {"app_id": app_id}
-    code, r = call(sess, "oauth/callback", {"code": got["code"], "private_key": private_key}, auth=False)
+    code, r = call(sess, "oauth/callback", {"code": auth_code, "private_key": private_key}, auth=False)
     if code != 200 or not (r.get("token") or r.get("user_auth_token")):
         sys.exit(f"oauth/callback failed: HTTP {code} {str(r)[:200]}")
     sess["token"] = r.get("token") or r.get("user_auth_token")
@@ -203,9 +247,14 @@ def cmd_url(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--conf", metavar="DIR",
+                    help="session directory (default: $QOBUZ_SOUNDTOUCH_CONF or ~/.config/qobuz-soundtouch); "
+                         "use one per Qobuz account")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("login")
     p.add_argument("--no-browser", action="store_true", help="only print the URL")
+    p.add_argument("--paste", action="store_true",
+                   help="no local server: paste the callback address (sign-in on another machine)")
     p.set_defaults(func=cmd_login)
     sub.add_parser("whoami").set_defaults(func=cmd_whoami)
     p = sub.add_parser("env")
@@ -226,6 +275,10 @@ def main():
     p.add_argument("format_id", nargs="?", default="6")
     p.set_defaults(func=cmd_url)
     args = ap.parse_args()
+    if args.conf:
+        global CONF, SESSION
+        CONF = os.path.expanduser(args.conf)
+        SESSION = os.path.join(CONF, "session.json")
     args.func(args)
 
 

@@ -69,8 +69,10 @@ python3 tools/qobuz_auth.py env --host <speaker-ip> --name "Living room" > livin
 chmod 600 living-room.env                # contains your token
 ```
 
-Use `--host 127.0.0.1` for standalone mode. See [docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md)
-(token renewal, **family use**, several speakers).
+Use `--host 127.0.0.1` for standalone mode. Setting up somebody else's account: use a separate
+session directory (`--conf DIR`), and `login --paste` if they are not at your computer. See
+[docs/QOBUZ-ACCOUNT.md](docs/QOBUZ-ACCOUNT.md) (token renewal, **family use**: one instance per
+account, several speakers).
 
 ### 3a. Run it on a Linux host (VM, NAS, Pi)
 
