@@ -71,6 +71,16 @@ impl QobuzClient
         })
     }
 
+    /// New client for another user that reuses this (initialized) client's web player
+    /// credentials (app id / secret), so the bundle is fetched once for all accounts.
+    pub fn sibling(&self) -> Result<Self>
+    {
+        let mut other = Self::new()?;
+        other.tokens = Arc::clone(&self.tokens);
+        other.validated_secret = Arc::clone(&self.validated_secret);
+        Ok(other)
+    }
+
     /// Initialize client by extracting bundle tokens
     pub async fn init(&self) -> Result<()>
     {

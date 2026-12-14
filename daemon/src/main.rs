@@ -160,6 +160,16 @@ struct Cli
     #[arg(long, env = "QOBUZ_TOKEN_FILE")]
     token_file: Option<std::path::PathBuf>,
 
+    /// Directory holding the tokens of the extra Qobuz accounts (2, 3…) added through the
+    /// login page (default: the token file's path with the extension "accounts").
+    #[arg(long, env = "QOBUZ_ACCOUNTS_DIR")]
+    accounts_dir: Option<std::path::PathBuf>,
+
+    /// Maximum number of Qobuz accounts served by this process (SoundTouch mode; 1 disables
+    /// extra accounts).
+    #[arg(long, env = "QOBUZ_MAX_ACCOUNTS", default_value_t = 6)]
+    max_accounts: usize,
+
     /// Subscribe channel hex values, comma-separated when read from env.
     #[arg(
         long = "subscribe-channel",
@@ -478,11 +488,19 @@ async fn main() -> Result<()>
     {
         log::warn!("using the Qobuz token saved by the login page ({})", token_file.display());
     }
+    // Several accounts share one speaker (STS source) in SoundTouch serve mode only.
+    let max_accounts = if is_serve && cli.soundtouch_host.is_some() { cli.max_accounts.clamp(1, 32) } else { 1 };
+    let accounts_dir = cli
+        .accounts_dir
+        .clone()
+        .unwrap_or_else(|| token_file.with_extension("accounts"));
     let login_page = match (is_serve, cli.login_port)
     {
         (true, Some(port)) => Some(web_login::LoginConfig {
             port,
             token_file: token_file.clone(),
+            accounts_dir: accounts_dir.clone(),
+            max_accounts,
             device_name: cli
                 .device_name
                 .clone()
@@ -541,23 +559,74 @@ async fn main() -> Result<()>
         device_brand: cli.device_brand,
         device_model: cli.device_model,
         max_volume: cli.max_volume.min(100),
+        account_slot: 1,
     };
 
-    let client = match QconnectClient::connect(options, enable_renderer, enable_audio).await
+    // Account 1: login-page token file or the usual token settings; accounts 2..: one token
+    // file each in the accounts directory. Each gets its own Qobuz Connect device UUID.
+    let mut accounts = Vec::new();
+    if options.user_auth_token.is_some()
     {
-        Ok(client) => Arc::new(client),
-        Err(err) if login_page.is_some() =>
+        accounts.push((1, options.clone()));
+    }
+    if max_accounts > 1
+    {
+        let base_uuid = qconnect::resolve_device_uuid(options.device_uuid.as_deref())?;
+        if let Some((_, first)) = accounts.first_mut()
+        {
+            first.device_uuid = Some(base_uuid.clone());
+        }
+        for slot in 2..=max_accounts
+        {
+            let path = accounts_dir.join(format!("{slot}.token"));
+            if let Some(token) = web_login::read_token_file(&path)
+            {
+                let mut opts = options.clone();
+                if accounts.iter().any(|(_, o): &(usize, ClientOptions)| o.user_auth_token.as_deref() == Some(token.as_str()))
+                {
+                    // Same account twice (tests): tell the two devices apart in the Qobuz apps.
+                    let name = opts.device_name.clone().unwrap_or_else(|| "Qobuz Connect".into());
+                    opts.device_name = Some(format!("{name} ({slot})"));
+                }
+                opts.user_auth_token = Some(token);
+                opts.device_uuid = Some(slot_uuid(&base_uuid, slot));
+                opts.account_slot = slot;
+                accounts.push((slot, opts));
+            }
+        }
+    }
+
+    let mut clients: Vec<Arc<QconnectClient>> = Vec::new();
+    let mut last_err = None;
+    for (slot, opts) in accounts
+    {
+        web_login::set_configured(slot);
+        match QconnectClient::connect(opts, enable_renderer, enable_audio).await
+        {
+            Ok(client) => clients.push(Arc::new(client)),
+            Err(err) =>
+            {
+                log::error!("qobuz account {slot}: connect to Qobuz Connect: {err:#}");
+                web_login::set_slot_error(slot, &format!("{err:#}"));
+                last_err = Some(err);
+            }
+        }
+    }
+    if clients.is_empty()
+    {
+        let err = last_err.unwrap_or_else(|| {
+            anyhow::anyhow!("no Qobuz account: set QOBUZ_USER_AUTH_TOKEN or sign in on the login page")
+        });
+        if login_page.is_some()
         {
             // Keep the login page up for a while (e.g. expired token) before the supervisor
             // restarts us.
-            let msg = format!("{err:#}");
-            log::error!("connect to Qobuz Connect: {msg}; login page stays up for 2 min");
-            web_login::set_startup_error(&msg);
+            log::error!("no Qobuz account could connect; login page stays up for 2 min");
             sleep(Duration::from_secs(120)).await;
-            return Err(err).context("connect to Qobuz Connect");
         }
-        Err(err) => return Err(err).context("connect to Qobuz Connect"),
-    };
+        return Err(err).context("connect to Qobuz Connect");
+    }
+    let client = Arc::clone(&clients[0]);
 
     // Wire up EIO signal sender to logger if audio is enabled
     if enable_audio
@@ -581,9 +650,12 @@ async fn main() -> Result<()>
             ..
         } =>
         {
-            client.spawn_state_reporter(Duration::from_secs(report_interval_secs.max(1)));
-            // Spawn position reporter to sync with Qobuz server every 5 seconds
-            client.spawn_position_reporter(5);
+            for c in &clients
+            {
+                c.spawn_state_reporter(Duration::from_secs(report_interval_secs.max(1)));
+                // Spawn position reporter to sync with Qobuz server every 5 seconds
+                c.spawn_position_reporter(5);
+            }
             tokio::signal::ctrl_c()
                 .await
                 .context("wait for Ctrl-C signal")?;
@@ -677,8 +749,26 @@ async fn main() -> Result<()>
         }
     }
 
-    client.disconnect().await;
+    for c in &clients
+    {
+        c.disconnect().await;
+    }
     Ok(())
+}
+
+/// Stable, distinct Qobuz Connect device UUID for extra account `slot` (2, 3…).
+fn slot_uuid(base: &str, slot: usize) -> String
+{
+    match uuid::Uuid::parse_str(base.trim())
+    {
+        Ok(u) =>
+        {
+            let mut bytes = *u.as_bytes();
+            bytes[15] ^= slot as u8;
+            uuid::Uuid::from_bytes(bytes).hyphenated().to_string()
+        }
+        Err(_) => format!("{base}-{slot}"),
+    }
 }
 
 async fn send_load(

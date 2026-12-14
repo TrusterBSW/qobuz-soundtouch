@@ -1,17 +1,21 @@
-//! Optional web page to connect (or re-connect) the Qobuz account from any browser on the LAN.
+//! Optional web page to connect the Qobuz accounts of this renderer from any browser on the LAN.
 //!
-//! Enabled with `--login-port` / `QOBUZ_LOGIN_PORT`. The page shows which account the renderer
-//! uses and links to Qobuz's own sign-in page (the same OAuth flow as the web player), with
-//! this page as the redirect target. The token obtained is written to `--token-file` /
-//! `QOBUZ_TOKEN_FILE` (it takes precedence over QOBUZ_USER_AUTH_TOKEN), then the process exits
-//! so that its supervisor (systemd or the speaker's shepherdd) restarts it with the new account.
+//! Enabled with `--login-port` / `QOBUZ_LOGIN_PORT`. One process can serve several Qobuz
+//! accounts (a family): each account sees the device in its own Qobuz apps, and whichever
+//! account last starts playback drives the speaker. The page lists the accounts and links to
+//! Qobuz's own sign-in page (the same OAuth flow as the web player) to add or change one, with
+//! this page as the redirect target. Account 1's token is written to `--token-file` /
+//! `QOBUZ_TOKEN_FILE` (it takes precedence over QOBUZ_USER_AUTH_TOKEN), the others to
+//! `<accounts dir>/<n>.token`; then the process exits so that its supervisor (systemd or the
+//! speaker's shepherdd) restarts it with the new set of accounts.
 //!
-//! No password ever goes through this page. Anyone who can open it on the LAN can switch the
-//! renderer to their own account (but cannot read the current token).
+//! No password ever goes through this page. Anyone who can open it on the LAN can add, change
+//! or remove accounts (but cannot read any token).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,30 +24,63 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::models::UserSession;
 use crate::qobuz::QobuzClient;
 
-/// Exit code used after a successful login: the supervisor restarts us with the new token.
+/// Exit code used after a change of accounts: the supervisor restarts us.
 pub const EXIT_RESTART: i32 = 3;
 
 #[derive(Clone)]
 pub struct LoginConfig
 {
     pub port: u16,
+    /// Token of account 1.
     pub token_file: PathBuf,
+    /// Tokens of accounts 2..=max_accounts: `<n>.token`.
+    pub accounts_dir: PathBuf,
+    pub max_accounts: usize,
     pub device_name: String,
     pub app_id: Option<String>,
 }
 
-#[derive(Clone)]
-struct Account
+impl LoginConfig
 {
-    name: String,
-    offer: String,
+    pub fn token_path(&self, slot: usize) -> PathBuf
+    {
+        if slot <= 1
+        {
+            self.token_file.clone()
+        }
+        else
+        {
+            self.accounts_dir.join(format!("{slot}.token"))
+        }
+    }
 }
 
-static ACCOUNT: OnceLock<Mutex<Option<Account>>> = OnceLock::new();
-static STARTUP_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+#[derive(Clone, Default)]
+struct Slot
+{
+    name: Option<String>,
+    offer: String,
+    user_id: Option<u64>,
+    error: Option<String>,
+}
 
-/// Record the account in use (shown on the page).
-pub fn set_account(session: &UserSession)
+fn slots() -> &'static Mutex<BTreeMap<usize, Slot>>
+{
+    static SLOTS: OnceLock<Mutex<BTreeMap<usize, Slot>>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Account slot the last "sign in" click was for, so the OAuth return lands in it.
+static PENDING: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+/// An account slot has a token and is starting.
+pub fn set_configured(slot: usize)
+{
+    slots().lock().unwrap().entry(slot).or_default();
+}
+
+/// Record the account in use in `slot` (shown on the page).
+pub fn set_account(slot: usize, session: &UserSession)
 {
     let name = if session.display_name.trim().is_empty()
     {
@@ -53,16 +90,21 @@ pub fn set_account(session: &UserSession)
     {
         session.display_name.clone()
     };
-    *ACCOUNT.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(Account {
-        name,
-        offer: session.subscription_label.clone(),
-    });
+    slots().lock().unwrap().insert(
+        slot,
+        Slot {
+            name: Some(name),
+            offer: session.subscription_label.clone(),
+            user_id: Some(session.user_id),
+            error: None,
+        },
+    );
 }
 
-/// Record why the renderer could not start (e.g. expired token), shown on the page.
-pub fn set_startup_error(err: &str)
+/// Record why the account in `slot` could not start (e.g. expired token).
+pub fn set_slot_error(slot: usize, err: &str)
 {
-    *STARTUP_ERROR.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(err.to_string());
+    slots().lock().unwrap().entry(slot).or_default().error = Some(err.to_string());
 }
 
 /// Token saved by a previous web login, if any.
@@ -232,6 +274,29 @@ fn safe_host(host: Option<&str>, port: u16) -> String
     }
 }
 
+fn restart_soon()
+{
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        std::process::exit(EXIT_RESTART);
+    });
+}
+
+/// First account slot without an account, if any is left.
+fn free_slot(cfg: &LoginConfig) -> Option<usize>
+{
+    let used = slots().lock().unwrap();
+    (1..=cfg.max_accounts.max(1)).find(|s| !used.contains_key(s))
+}
+
+fn parse_slot(req: &Request, cfg: &LoginConfig) -> Option<usize>
+{
+    req.param("slot")?
+        .parse::<usize>()
+        .ok()
+        .filter(|s| (1..=cfg.max_accounts.max(1)).contains(s))
+}
+
 async fn handle(mut stream: TcpStream, cfg: &LoginConfig) -> Result<()>
 {
     let req = read_request(&mut stream).await?;
@@ -247,10 +312,26 @@ async fn handle(mut stream: TcpStream, cfg: &LoginConfig) -> Result<()>
         "/paste" => match req.param("u").and_then(code_from_pasted)
         {
             Some(c) => Some(c),
-            None => return respond(&mut stream, 400, &page(&t, t.no_code, "", false)).await,
+            None => return respond(&mut stream, 400, &page(&t, t.no_code, &back(&t))).await,
         },
         "/login" =>
         {
+            let slot = match req.param("slot")
+            {
+                Some("new") => free_slot(cfg),
+                None => Some(1),
+                Some(_) => match parse_slot(&req, cfg)
+                {
+                    Some(slot) => Some(slot),
+                    None => return respond(&mut stream, 404, &page(&t, "404", &back(&t))).await,
+                },
+            };
+            let Some(slot) = slot
+            else
+            {
+                return respond(&mut stream, 400, &page(&t, t.full, &back(&t))).await;
+            };
+            *PENDING.lock().unwrap() = Some((slot, Instant::now()));
             let host = safe_host(req.host.as_deref(), cfg.port);
             let app_id = match &cfg.app_id
             {
@@ -264,7 +345,41 @@ async fn handle(mut stream: TcpStream, cfg: &LoginConfig) -> Result<()>
             );
             return redirect(&mut stream, &url).await;
         }
-        _ => return respond(&mut stream, 404, &page(&t, "404", "", false)).await,
+        "/remove" =>
+        {
+            let slot = parse_slot(&req, cfg).filter(|s| *s > 1);
+            let known = slot.and_then(|s| slots().lock().unwrap().get(&s).cloned());
+            let (Some(slot), Some(acct)) = (slot, known)
+            else
+            {
+                return respond(&mut stream, 404, &page(&t, "404", &back(&t))).await;
+            };
+            let who = html(acct.name.as_deref().unwrap_or("?"));
+            if req.param("confirm") != Some("1")
+            {
+                let body = format!(
+                    "<p>{} <b>{who}</b> ?</p><form action=\"/remove\"><input type=hidden name=slot value={slot}>\
+                     <input type=hidden name=confirm value=1><button>{}</button></form>{}",
+                    t.remove_question,
+                    t.remove,
+                    back(&t)
+                );
+                return respond(&mut stream, 200, &page(&t, t.remove, &body)).await;
+            }
+            let path = cfg.token_path(slot);
+            match std::fs::remove_file(&path)
+            {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("remove {}", path.display())),
+            }
+            log::warn!("login page: Qobuz account {slot} removed; restarting");
+            let body = format!("<p><b>{who}</b> : {}</p><p>{}</p>", t.removed, t.restarting);
+            respond(&mut stream, 200, &page(&t, t.done_title, &body)).await?;
+            restart_soon();
+            return Ok(());
+        }
+        _ => return respond(&mut stream, 404, &page(&t, "404", &back(&t))).await,
     };
 
     let Some(code) = code
@@ -277,9 +392,27 @@ async fn handle(mut stream: TcpStream, cfg: &LoginConfig) -> Result<()>
     {
         Ok(session) =>
         {
-            save_token(&cfg.token_file, &session.user_auth_token)?;
+            let pending = PENDING
+                .lock()
+                .unwrap()
+                .take()
+                .filter(|(_, at)| at.elapsed() < Duration::from_secs(30 * 60))
+                .map(|(slot, _)| slot);
+            // The same Qobuz account signing in again refreshes its own slot.
+            let existing = slots()
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, s)| s.user_id == Some(session.user_id))
+                .map(|(slot, _)| *slot);
+            let Some(slot) = existing.or(pending).or_else(|| free_slot(cfg))
+            else
+            {
+                return respond(&mut stream, 400, &page(&t, t.full, &back(&t))).await;
+            };
+            save_token(&cfg.token_path(slot), &session.user_auth_token)?;
             log::warn!(
-                "login page: Qobuz account changed to {} ({}); restarting to apply it",
+                "login page: Qobuz account {slot} is now {} ({}); restarting to apply it",
                 session.display_name,
                 session.subscription_label
             );
@@ -290,18 +423,20 @@ async fn handle(mut stream: TcpStream, cfg: &LoginConfig) -> Result<()>
                 html(&session.subscription_label),
                 t.restarting
             );
-            respond(&mut stream, 200, &page(&t, t.done_title, &body, false)).await?;
-            tokio::spawn(async {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                std::process::exit(EXIT_RESTART);
-            });
+            respond(&mut stream, 200, &page(&t, t.done_title, &body)).await?;
+            restart_soon();
             Ok(())
         }
         Err(err) =>
         {
             log::warn!("login page: code exchange failed: {err:#}");
-            let body = format!("<p>{}</p><p><code>{}</code></p>", t.failed, html(&format!("{err:#}")));
-            respond(&mut stream, 502, &page(&t, t.failed_title, &body, true)).await
+            let body = format!(
+                "<p>{}</p><p><code>{}</code></p>{}",
+                t.failed,
+                html(&format!("{err:#}")),
+                back(&t)
+            );
+            respond(&mut stream, 502, &page(&t, t.failed_title, &body)).await
         }
     }
 }
@@ -329,6 +464,14 @@ fn save_token(path: &Path, token: &str) -> Result<()>
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
+    {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
     let tmp = path.with_extension("tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -345,49 +488,76 @@ fn save_token(path: &Path, token: &str) -> Result<()>
 
 fn status_page(t: &Texts, cfg: &LoginConfig) -> String
 {
-    let account = ACCOUNT
-        .get()
-        .and_then(|m| m.lock().unwrap().clone());
-    let error = STARTUP_ERROR
-        .get()
-        .and_then(|m| m.lock().unwrap().clone());
+    let accounts = slots().lock().unwrap().clone();
     let mut body = format!("<p>{} <b>{}</b></p>", t.device, html(&cfg.device_name));
-    match (&account, &error)
+    if accounts.is_empty()
     {
-        (Some(a), _) =>
-        {
-            body += &format!("<p>{} <b>{}</b> ({})</p>", t.account, html(&a.name), html(&a.offer))
-        }
-        (None, Some(e)) => body += &format!("<p class=err>{} <code>{}</code></p>", t.not_connected, html(e)),
-        (None, None) => body += &format!("<p>{}</p>", t.starting),
-    }
-    page(t, t.title, &body, true)
-}
-
-fn page(t: &Texts, title: &str, body: &str, with_login: bool) -> String
-{
-    let login = if with_login
-    {
-        format!(
-            "<p><a class=btn href=\"/login\">{}</a></p><p class=small>{}</p>\
-             <details><summary>{}</summary><p class=small>{}</p>\
-             <form action=\"/paste\"><input name=u size=40 placeholder=\"http://...?code_autorisation=...\">\
-             <button>OK</button></form></details>",
-            t.login_button, t.login_help, t.paste_title, t.paste_help
-        )
+        body += &format!(
+            "<p><a class=btn href=\"/login?slot=1\">{}</a></p><p class=small>{}</p>",
+            t.login_button, t.login_help
+        );
     }
     else
     {
-        String::new()
-    };
+        body += &format!("<p class=small>{}</p><ol>", t.shared_help);
+        for (slot, acct) in &accounts
+        {
+            let who = match (&acct.name, &acct.error)
+            {
+                (Some(name), None) => format!("<b>{}</b> ({})", html(name), html(&acct.offer)),
+                (_, Some(err)) => format!("<span class=err>{} <code>{}</code></span>", t.not_connected, html(err)),
+                (None, None) => t.starting.to_string(),
+            };
+            let remove = if *slot > 1
+            {
+                format!(" · <a href=\"/remove?slot={slot}\">{}</a>", t.remove)
+            }
+            else
+            {
+                String::new()
+            };
+            body += &format!(
+                "<li value={slot}>{who}<br><span class=small><a href=\"/login?slot={slot}\">{}</a>{remove}</span></li>",
+                t.change
+            );
+        }
+        body += "</ol>";
+        if free_slot(cfg).is_some()
+        {
+            body += &format!(
+                "<p><a class=btn href=\"/login?slot=new\">{}</a></p><p class=small>{}</p>",
+                t.add_button, t.add_help
+            );
+        }
+        else
+        {
+            body += &format!("<p class=small>{}</p>", t.full);
+        }
+    }
+    body += &format!(
+        "<details><summary>{}</summary><p class=small>{}</p>\
+         <form action=\"/paste\"><input name=u size=40 placeholder=\"http://...?code_autorisation=...\">\
+         <button>OK</button></form></details>",
+        t.paste_title, t.paste_help
+    );
+    page(t, t.title, &body)
+}
+
+fn back(t: &Texts) -> String
+{
+    format!("<p><a href=\"/\">{}</a></p>", t.back)
+}
+
+fn page(t: &Texts, title: &str, body: &str) -> String
+{
     format!(
         "<!doctype html><html lang={lang}><head><meta charset=utf-8>\
          <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>\
          body{{font-family:system-ui,sans-serif;max-width:34em;margin:2em auto;padding:0 1em;line-height:1.5}}\
          .btn{{display:inline-block;background:#000;color:#fff;padding:.6em 1.2em;border-radius:.4em;text-decoration:none}}\
-         .small{{font-size:.9em;color:#555}} .err{{color:#a00}} input{{max-width:100%}}\
-         @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}.btn{{background:#eee;color:#000}}.small{{color:#aaa}}}}\
-         </style></head><body><h2>{title}</h2>{body}{login}</body></html>",
+         .small{{font-size:.9em;color:#555}} .err{{color:#a00}} input{{max-width:100%}} li{{margin:.5em 0}}\
+         @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}.btn{{background:#eee;color:#000}}.small{{color:#aaa}}a{{color:#9cf}}}}\
+         </style></head><body><h2>{title}</h2>{body}</body></html>",
         lang = t.lang,
     )
 }
@@ -436,11 +606,19 @@ struct Texts
     lang: &'static str,
     title: &'static str,
     device: &'static str,
-    account: &'static str,
     not_connected: &'static str,
     starting: &'static str,
     login_button: &'static str,
     login_help: &'static str,
+    shared_help: &'static str,
+    add_button: &'static str,
+    add_help: &'static str,
+    change: &'static str,
+    remove: &'static str,
+    remove_question: &'static str,
+    removed: &'static str,
+    full: &'static str,
+    back: &'static str,
     paste_title: &'static str,
     paste_help: &'static str,
     connected_as: &'static str,
@@ -461,17 +639,26 @@ impl Texts
                 lang: "fr",
                 title: "Qobuz Connect",
                 device: "Appareil :",
-                account: "Compte Qobuz :",
                 not_connected: "Non connecté :",
                 starting: "Démarrage en cours…",
                 login_button: "Se connecter à Qobuz",
-                login_help: "Ouvre la page de connexion de qobuz.com. Le compte choisi remplace le compte \
-                             actuel ; l'appareil apparaîtra ensuite dans les apps Qobuz de ce compte.",
+                login_help: "Ouvre la page de connexion de qobuz.com ; l'appareil apparaîtra ensuite dans \
+                             les apps Qobuz de ce compte.",
+                shared_help: "Chaque compte voit cet appareil dans ses propres apps Qobuz. Le dernier qui \
+                              lance la lecture prend l'enceinte ; l'autre est mis en pause.",
+                add_button: "Ajouter un compte",
+                add_help: "Ouvre la page de connexion de qobuz.com : connectez-vous avec le compte à ajouter.",
+                change: "Changer de compte / se reconnecter",
+                remove: "Retirer",
+                remove_question: "Retirer le compte",
+                removed: "compte retiré.",
+                full: "Nombre maximal de comptes atteint.",
+                back: "← Retour",
                 paste_title: "La page de retour ne s'ouvre pas ?",
                 paste_help: "Après la connexion, si le navigateur affiche une erreur, copiez l'adresse \
                              complète de cette page d'erreur (elle contient code_autorisation=…) et collez-la ici.",
                 connected_as: "Connecté :",
-                restarting: "Le service redémarre avec ce compte (une dizaine de secondes).",
+                restarting: "Le service redémarre (une dizaine de secondes).",
                 done_title: "C'est fait",
                 failed_title: "Échec",
                 failed: "Qobuz a refusé le code (déjà utilisé ou expiré ?). Recommencez la connexion.",
@@ -484,17 +671,26 @@ impl Texts
                 lang: "en",
                 title: "Qobuz Connect",
                 device: "Device:",
-                account: "Qobuz account:",
                 not_connected: "Not connected:",
                 starting: "Starting…",
                 login_button: "Sign in to Qobuz",
-                login_help: "Opens the qobuz.com sign-in page. The account you choose replaces the current \
-                             one; the device then shows up in that account's Qobuz apps.",
+                login_help: "Opens the qobuz.com sign-in page; the device then shows up in that account's \
+                             Qobuz apps.",
+                shared_help: "Each account sees this device in its own Qobuz apps. Whoever starts playback \
+                              last gets the speaker; the other one is paused.",
+                add_button: "Add an account",
+                add_help: "Opens the qobuz.com sign-in page: sign in with the account to add.",
+                change: "Change account / sign in again",
+                remove: "Remove",
+                remove_question: "Remove the account",
+                removed: "account removed.",
+                full: "Maximum number of accounts reached.",
+                back: "← Back",
                 paste_title: "The return page does not open?",
                 paste_help: "After signing in, if the browser shows an error, copy the full address of that \
                              error page (it contains code_autorisation=…) and paste it here.",
                 connected_as: "Connected:",
-                restarting: "The service restarts with this account (about ten seconds).",
+                restarting: "The service restarts (about ten seconds).",
                 done_title: "Done",
                 failed_title: "Failed",
                 failed: "Qobuz rejected the code (already used or expired?). Please sign in again.",

@@ -174,6 +174,8 @@ pub struct ClientOptions
     pub device_model: Option<String>,
     /// Upper bound applied to every volume sent to the SoundTouch (0-100).
     pub max_volume: u32,
+    /// Which Qobuz account (1-based) this client is, when one process serves several.
+    pub account_slot: usize,
 }
 
 pub struct QconnectClient
@@ -1179,7 +1181,7 @@ fn resolve_device_name(explicit: Option<&str>) -> String
         .unwrap_or_else(|| "qconnect-cli".to_string())
 }
 
-fn resolve_device_uuid(explicit: Option<&str>) -> Result<String>
+pub(crate) fn resolve_device_uuid(explicit: Option<&str>) -> Result<String>
 {
     if let Some(value) = explicit
         .map(str::trim)

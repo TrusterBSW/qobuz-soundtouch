@@ -456,6 +456,11 @@ impl StsLink
         &self.host
     }
 
+    pub fn source(&self) -> &str
+    {
+        &self.source
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<StsEvent>
     {
         self.events.subscribe()
