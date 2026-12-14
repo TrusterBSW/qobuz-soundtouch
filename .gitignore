@@ -1,0 +1,7 @@
+daemon/target/
+daemon/target-*/
+*.env
+!*.env.example
+session.json
+__pycache__/
+.toolchain/

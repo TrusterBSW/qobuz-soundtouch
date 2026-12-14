@@ -1,0 +1,14 @@
+qobuz-soundtouch
+Licensed under the European Union Public Licence v1.2 (EUPL-1.2), see LICENSE.
+
+This project contains a modified version of qconnect
+  https://github.com/ahcm/qconnect  — Copyright (c) Andreas Hauser, EUPL-1.2
+which is based on the qconnect crates of the QBZ project by vicrodh.
+
+Modifications (2026): Bose SoundTouch "STS" source backend (daemon/src/sts.rs,
+daemon/src/sts_playback.rs), PlaybackBackend abstraction, optional local audio
+("local-audio" feature), device profile and volume cap, fixes (queue item 0,
+pause/restart handling, logger level), deployment scripts and documentation.
+
+Qobuz is a trademark of Xandrie SA. Bose and SoundTouch are trademarks of Bose
+Corporation. This project is not affiliated with or endorsed by either company.

@@ -1,0 +1,36 @@
+# One qobuz-soundtouch instance per settings file:
+#   /etc/qobuz-soundtouch/<instance>.env  ->  systemctl enable --now qobuz-soundtouch@<instance>
+# Use one instance per Qobuz account (family) or per speaker. Each instance needs its own
+# QCONNECT_DEVICE_UUID, QCONNECT_DEVICE_NAME and (same speaker) SOUNDTOUCH_SOURCE_NAME /
+# SOUNDTOUCH_ACCOUNT_NAME.
+[Unit]
+Description=Qobuz Connect renderer for a Bose SoundTouch (%i)
+Documentation=https://github.com/TrusterBSW/qobuz-soundtouch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=qobuz-soundtouch
+Group=qobuz-soundtouch
+EnvironmentFile=/etc/qobuz-soundtouch/%i.env
+Environment=HOME=/var/lib/qobuz-soundtouch/%i
+StateDirectory=qobuz-soundtouch/%i
+ExecStart=/opt/qobuz-soundtouch/qobuz-soundtouch serve
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
